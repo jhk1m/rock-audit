@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Environment / secrets
+.env
+
+# Database
+appraisals.db
+appraisals.db-shm
+appraisals.db-wal
+
+# Uploaded images
+public/uploads/
+
+# TLS certificates (auto-generated)
+certs/
+
+# TypeScript build cache
+*.tsbuildinfo

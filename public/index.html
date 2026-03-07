@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mineral Appraiser</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden"></div>
+
+  <header>
+    <div class="header-inner">
+      <span class="gem-icon">💎</span>
+      <h1>Mineral Appraiser</h1>
+      <div id="server-status" class="server-status" title="Server status"></div>
+      <button id="btn-history" class="btn-ghost">View History</button>
+    </div>
+  </header>
+
+  <!-- UPLOAD PANEL -->
+  <main id="view-upload">
+    <section class="upload-card">
+      <h2>Upload a Mineral Photo</h2>
+      <p class="subtitle">AI-powered commercial-grade appraisal using expert grading protocol</p>
+
+      <div id="drop-zone" class="drop-zone">
+        <input type="file" id="file-input" accept="image/*" multiple hidden />
+        <div class="drop-content" id="drop-placeholder">
+          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <p>Drag &amp; drop photos here</p>
+          <p class="hint">or click to browse • JPG, PNG, WEBP up to 20 MB each • up to 10 photos</p>
+        </div>
+        <img id="preview-img" class="preview-img hidden" alt="Preview" />
+      </div>
+
+      <!-- User comment -->
+      <div class="comment-field">
+        <label for="user-comment">Additional context <span class="label-hint">— size, weight, locality, asking price, known treatments, where found…</span></label>
+        <textarea id="user-comment" placeholder="e.g. Approx. 8cm tall, bought at a gem show in Tucson, seller said it was from Brazil, no known treatments, asking $120" maxlength="2000" rows="3"></textarea>
+        <div class="comment-count"><span id="comment-chars">0</span> / 2000</div>
+      </div>
+
+      <!-- Upload-view error banner -->
+      <div id="upload-error" class="error-banner hidden">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <span id="upload-error-msg"></span>
+      </div>
+
+      <button id="btn-appraise" class="btn-primary" disabled>
+        <span id="btn-label">Appraise</span>
+        <span id="btn-spinner" class="spinner hidden"></span>
+      </button>
+    </section>
+  </main>
+
+  <!-- RESULT PANEL -->
+  <div id="view-result" class="hidden">
+    <div class="result-layout">
+      <div class="result-image-col">
+        <div id="result-images" class="result-images"></div>
+        <button id="btn-new" class="btn-ghost btn-new-appraisal">+ New Appraisal</button>
+      </div>
+      <div class="result-content-col">
+        <div class="result-header">
+          <h2>Appraisal Report</h2>
+          <span id="streaming-badge" class="badge-live hidden">● Live</span>
+        </div>
+
+        <!-- Submitted comment (shown if present) -->
+        <div id="result-comment" class="result-comment hidden">
+          <span class="comment-label">Your notes</span>
+          <p id="result-comment-text"></p>
+        </div>
+
+        <!-- Loading skeleton shown while waiting for first token -->
+        <div id="result-loading" class="result-loading hidden">
+          <div class="skeleton-line w80"></div>
+          <div class="skeleton-line w60"></div>
+          <div class="skeleton-line w90"></div>
+          <div class="skeleton-line w70"></div>
+          <p class="loading-hint">Analyzing specimen…</p>
+        </div>
+
+        <!-- Error state -->
+        <div id="result-error" class="result-error hidden">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <p id="result-error-msg">Something went wrong.</p>
+          <div class="error-actions">
+            <button id="btn-retry" class="btn-primary btn-retry">Retry</button>
+            <button id="btn-error-new" class="btn-ghost">Start Over</button>
+          </div>
+        </div>
+
+        <div id="appraisal-output" class="appraisal-output hidden"></div>
+
+        <div id="revision-panel" class="revision-panel hidden">
+          <div class="revision-label">Correct assumptions or add missing info</div>
+          <textarea id="revision-input" placeholder="e.g. This is from Colorado, not Brazil. Specimen is 15 cm tall and 800 g. Seller confirmed no treatments." maxlength="2000" rows="3"></textarea>
+          <div class="comment-count"><span id="revision-chars">0</span> / 2000</div>
+          <div class="revision-actions">
+            <button id="btn-reappraise" class="btn-approve">↻ Re-appraise</button>
+            <button id="btn-revision-cancel" class="btn-ghost">Cancel</button>
+          </div>
+        </div>
+
+        <div id="result-actions" class="result-actions hidden">
+          <button id="btn-approve" class="btn-approve">✓ Approve &amp; Save</button>
+          <button id="btn-revise" class="btn-ghost">✎ Revise</button>
+          <button id="btn-reject" class="btn-reject">✗ Discard</button>
+        </div>
+        <div id="save-status" class="save-status hidden"></div>
+        <div id="post-save-actions" class="post-save-actions hidden">
+          <button id="btn-appraise-another" class="btn-ghost">+ Appraise Another</button>
+          <button id="btn-view-database" class="btn-secondary">View Database</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- HISTORY PANEL -->
+  <div id="view-history" class="hidden">
+    <div class="history-container">
+      <div class="history-header">
+        <h2>Saved Appraisals</h2>
+        <button id="btn-back" class="btn-ghost">← Back</button>
+      </div>
+      <div class="filter-bar">
+        <div class="filter-sort-group">
+          <label for="history-sort" class="filter-label">Sort</label>
+          <select id="history-sort" class="filter-select">
+            <option value="date-desc">Newest</option>
+            <option value="date-asc">Oldest</option>
+            <option value="value-desc">Value ↓</option>
+            <option value="value-asc">Value ↑</option>
+            <option value="grade">Grade</option>
+          </select>
+        </div>
+        <div id="tag-filter-bar" class="tag-filter-bar"></div>
+      </div>
+      <div id="history-list" class="history-list">
+        <p class="empty-msg">No saved appraisals yet.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- HISTORY MODAL -->
+  <div id="modal-overlay" class="modal-overlay hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modal-title">Appraisal Detail</h3>
+        <button id="modal-close" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="modal-images" class="modal-images"></div>
+        <div class="modal-right">
+          <div id="modal-comment" class="result-comment hidden">
+            <span class="comment-label">Submitted notes</span>
+            <p id="modal-comment-text"></p>
+          </div>
+          <div class="modal-tags-section">
+            <span class="comment-label">Tags</span>
+            <div id="modal-tag-chips" class="tag-chips"></div>
+            <div class="tag-input-row">
+              <input id="modal-tag-input" type="text" class="tag-input" placeholder="Add tag…" maxlength="50" autocomplete="off" />
+              <button id="modal-tag-add" class="btn-ghost btn-sm">Add</button>
+            </div>
+            <div id="modal-tag-suggestions" class="tag-suggestions"></div>
+          </div>
+          <div id="modal-appraisal" class="appraisal-output"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
