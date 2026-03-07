@@ -32,6 +32,7 @@ const previewImg    = document.getElementById("preview-img");
 const btnAppraise   = document.getElementById("btn-appraise");
 const btnLabel      = document.getElementById("btn-label");
 const btnSpinner    = document.getElementById("btn-spinner");
+const btnBack       = document.getElementById("btn-back");
 const btnApprove    = document.getElementById("btn-approve");
 const btnRevise     = document.getElementById("btn-revise");
 const btnReject     = document.getElementById("btn-reject");
