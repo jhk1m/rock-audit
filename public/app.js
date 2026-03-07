@@ -19,6 +19,12 @@ const GRADE_ORDER = { "Collector": 4, "High": 3, "Medium": 2, "Low": 1, "": 0 };
 const viewUpload    = document.getElementById("view-upload");
 const viewResult    = document.getElementById("view-result");
 const viewHistory   = document.getElementById("view-history");
+const viewContact   = document.getElementById("view-contact");
+const sidebar       = document.getElementById("sidebar");
+const sidebarOverlay = document.getElementById("sidebar-overlay");
+const btnHamburger  = document.getElementById("btn-hamburger");
+const btnSidebarClose = document.getElementById("sidebar-close");
+const btnHomeTitle  = document.getElementById("btn-home-title");
 const fileInput     = document.getElementById("file-input");
 const dropZone      = document.getElementById("drop-zone");
 const dropPlaceholder = document.getElementById("drop-placeholder");
@@ -26,8 +32,6 @@ const previewImg    = document.getElementById("preview-img");
 const btnAppraise   = document.getElementById("btn-appraise");
 const btnLabel      = document.getElementById("btn-label");
 const btnSpinner    = document.getElementById("btn-spinner");
-const btnHistory    = document.getElementById("btn-history");
-const btnBack       = document.getElementById("btn-back");
 const btnApprove    = document.getElementById("btn-approve");
 const btnRevise     = document.getElementById("btn-revise");
 const btnReject     = document.getElementById("btn-reject");
@@ -95,6 +99,7 @@ async function pingServer() {
 }
 pingServer();
 setInterval(pingServer, 30000);
+setActiveNav("home");
 
 // ---- Comment character counter ----
 userComment.addEventListener("input", () => {
@@ -111,17 +116,66 @@ revisionInput.addEventListener("input", () => {
   countEl.classList.toggle("near-limit", len > 1800);
 });
 
+// ---- Sidebar ----
+function openSidebar() {
+  sidebar.classList.add("open");
+  sidebarOverlay.classList.add("visible");
+  btnHamburger.classList.add("open");
+  document.body.classList.add("sidebar-open");
+}
+
+function closeSidebar() {
+  sidebar.classList.remove("open");
+  sidebarOverlay.classList.remove("visible");
+  btnHamburger.classList.remove("open");
+  document.body.classList.remove("sidebar-open");
+}
+
+btnHamburger.addEventListener("click", openSidebar);
+btnSidebarClose.addEventListener("click", closeSidebar);
+sidebarOverlay.addEventListener("click", closeSidebar);
+
 // ---- Navigation ----
 function showView(view) {
   viewUpload.classList.add("hidden");
   viewResult.classList.add("hidden");
   viewHistory.classList.add("hidden");
+  viewContact.classList.add("hidden");
   view.classList.remove("hidden");
 }
 
-btnHistory.addEventListener("click", () => { activeTagFilter = null; loadHistory(); showView(viewHistory); });
+function setActiveNav(viewName) {
+  document.querySelectorAll(".nav-item").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.view === viewName);
+  });
+}
+
+document.querySelectorAll(".nav-item").forEach(btn => {
+  btn.addEventListener("click", () => {
+    closeSidebar();
+    const view = btn.dataset.view;
+    if (view === "home" || view === "appraise") {
+      resetToUpload();
+      setActiveNav(view);
+    } else if (view === "library") {
+      activeTagFilter = null;
+      loadHistory();
+      showView(viewHistory);
+      setActiveNav("library");
+    } else if (view === "contact") {
+      showView(viewContact);
+      setActiveNav("contact");
+    }
+  });
+});
+
 historySort.addEventListener("change", () => { historyPage = 0; loadHistory(); });
-btnBack.addEventListener("click", () => showView(viewUpload));
+btnBack.addEventListener("click", () => { resetToUpload(); setActiveNav("home"); });
+btnHomeTitle.addEventListener("click", () => { resetToUpload(); setActiveNav("home"); });
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && sidebar.classList.contains("open")) closeSidebar();
+});
 
 // ---- Upload error helper ----
 function setUploadError(msg) {
@@ -511,7 +565,7 @@ btnReject.addEventListener("click", resetToUpload);
 btnNew.addEventListener("click", resetToUpload);
 btnErrorNew.addEventListener("click", resetToUpload);
 btnAppraiseAnother.addEventListener("click", resetToUpload);
-btnViewDatabase.addEventListener("click", () => { activeTagFilter = null; loadHistory(); showView(viewHistory); });
+btnViewDatabase.addEventListener("click", () => { activeTagFilter = null; loadHistory(); showView(viewHistory); setActiveNav("library"); });
 
 // ---- History ----
 function historySkeletons() {
