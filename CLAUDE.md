@@ -21,7 +21,9 @@ Single-file backend (`src/server.ts`) + vanilla JS frontend (`public/`). No fram
 2. Server reads each file as base64, sends all images + comment to `claude-opus-4-6` via `client.messages.stream()`
 3. Response streams back as SSE with named events: `meta` → `text` (repeated) → `done` | `error`
 4. On "Approve", client posts filenames + full appraisal text to `POST /api/save` → stored in SQLite
-5. History loaded via `GET /api/appraisals`, individual records deleted via `DELETE /api/appraisals/:id`
+5. History loaded via `GET /api/appraisals` (metadata only, no appraisal_text); full record fetched on demand via `GET /api/appraisals/:id`
+6. Tags updated via `PUT /api/appraisals/:id/tags`
+7. Re-appraisal (with corrections) via `POST /api/reappraise` — takes filenames already on disk + original appraisal text + correction
 
 ### Key architectural decisions
 
@@ -29,12 +31,13 @@ Single-file backend (`src/server.ts`) + vanilla JS frontend (`public/`). No fram
 - **HTTPS only** — `https.createServer(getTLSOptions(), app).listen()`. On first run a self-signed cert is generated and persisted to `certs/`. Supply `TLS_KEY`/`TLS_CERT` env vars or use a reverse proxy for production.
 - **HTTP redirect** — a second plain HTTP server listens on `PORT+1` (overridable via `HTTP_PORT`) and issues 301 redirects to the HTTPS port.
 - **Streaming** — the appraise endpoint sends SSE manually via `res.write()`. The client reads via `fetch()` + `ReadableStream`, not `EventSource`, so it can inspect HTTP status before streaming starts.
-- **SQLite schema migrations** — handled at startup using `PRAGMA table_info`. Always add new migrations as an `if (!cols.includes(...))` block after the existing ones. Current schema version is v4 with columns: `id`, `image_filenames`, `user_comment`, `appraisal_text`, `grade`, `value`, `locality`, `created_at`.
-- **Field extraction** — `extractAppraisalFields()` parses `grade`, `value`, and `locality` from appraisal text via regex (first match of `^Grade:`, `^Value:`, `^Locality:`).
+- **SQLite schema migrations** — handled at startup using `PRAGMA table_info`. Always add new migrations as an `if (!cols.includes(...))` block after the existing ones. Current schema is v6: `id`, `image_filenames`, `user_comment`, `appraisal_text`, `grade`, `value`, `value_low`, `locality`, `tags`, `created_at`. Indexes on `created_at`, `grade`, `value_low`.
+- **Field extraction** — `extractAppraisalFields()` parses `grade`, `value`, and `locality` from appraisal text via regex. `parseValueLow()` extracts the integer lower bound of the value range for numeric sorting.
+- **List vs detail** — `GET /api/appraisals` returns `substr(appraisal_text, 1, 200) AS snippet` (not full text) for scalable list views. Full text only via `GET /api/appraisals/:id`.
 - **No XSS via innerHTML** — all user-derived data written with `textContent` or `element.setAttribute`. Only skeletons and hardcoded chrome use `innerHTML`.
-- **Rate limiting** — two layers: 120 req/min globally, 20 req/15 min on `/api/appraise`. `appraiseLimit` applied both as `app.use` and inline on the route handler.
+- **Rate limiting** — two layers: 120 req/min globally, 20 req/15 min on `/api/appraise` and `/api/reappraise`. `appraiseLimit` reused for both.
 - **CORS** — defaults to `https://localhost:{PORT},http://localhost:{PORT}`. Override with `CORS_ORIGINS` env var (comma-separated).
-- **File validation** — multer enforces 20 MB per file, 10 files max, allowlist: `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`. `/api/save` re-validates filenames with `path.basename()` and checks file existence to prevent path traversal.
+- **File validation** — multer enforces 20 MB per file, 10 files max, allowlist: `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`. `/api/save` and `/api/reappraise` re-validate filenames with `path.basename()` and check file existence to prevent path traversal.
 - **Security headers** — helmet with strict CSP; HSTS 2 years. Do not relax CSP directives without explicit instruction.
 
 ### Claude API usage
@@ -43,6 +46,7 @@ Single-file backend (`src/server.ts`) + vanilla JS frontend (`public/`). No fram
 - Images passed as base64 `ImageBlockParam` blocks (all images in one request)
 - System prompt is the commercial mineral grading protocol in the `SYSTEM_PROMPT` constant in `src/server.ts`
 - User comment appended to the text block, not the system prompt; capped at 2000 chars
+- Re-appraisal is a single-turn request that includes the prior appraisal text and user corrections as context — no multi-turn conversation history
 
 ### File layout
 
@@ -66,6 +70,54 @@ appraisals.db        # SQLite database (gitignored)
 | `TLS_KEY` / `TLS_CERT` | `certs/server.key` / `certs/server.crt` | Paths to TLS PEM files. |
 | `CORS_ORIGINS` | `https://localhost:{PORT},http://localhost:{PORT}` | Comma-separated allowed origins. |
 | `TRUST_PROXY` | unset | Set to any truthy value when behind a reverse proxy. |
+
+## Grading protocol
+
+This is the domain knowledge behind `SYSTEM_PROMPT` in `src/server.ts`. Reference when reasoning about prompt changes, grading tiers, pricing rules, or output format.
+
+### Grading tiers
+
+| Tier | Description |
+|---|---|
+| Low | Bulk/tourist material |
+| Medium | Standard decorative |
+| High | Top-shelf decorative, A-grade |
+| Collector | Top 5–10%; requires excellence in color/clarity, form, finish, AND full-field consistency. If any pillar is weak, cap at High. |
+
+The four-pillar Collector rule is intentional and load-bearing. Do not soften it.
+
+### Pricing rules
+
+- Price from real market closures. Default to Practical Retail.
+- Apply conservative bias when size or locality are unknown. ("Conservative bias" is intentional to avoid liability.)
+- Price range must not exceed 2.5× (up to 3.5× if ID confidence <70% or size unknown).
+- If treatment is suspected (dyed, stabilized, resin-backed): state it and apply a discount.
+- Never reference hype, "museum grade", or unverified provenance.
+
+### Multiple items
+
+- Label by grid position: top-left = R1.C1, reading left→right, top→bottom.
+- State the assumption if no grid is visible.
+- The grid labeling convention must stay consistent — clients may parse it.
+
+### Output format (per item)
+
+```
+Item ID: R#.C#
+Species: [name] | [form]
+Grade: [Low | Medium | High | Collector]
+Value: $X–$Y USD
+Locality: [country or region; else "Unknown"]
+Description: [2–4 sentences. Lead with key quality factor. Note key strength and key weakness. State any treatment penalty or size assumption.]
+[Morphology note: only if genuinely rare — phantom inclusions, floater, twinning, pseudomorph, skeletal growth. Omit otherwise.]
+```
+
+Final line after all items:
+```
+Lot summary: [grade counts] — [one clause on overall quality]
+```
+
+The morphology note line must remain optional to avoid padding. Audience is experienced dealers — no padding, no explaining grading rules in output.
 
 ## TypeScript
 
