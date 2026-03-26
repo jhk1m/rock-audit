@@ -149,10 +149,39 @@ if (!cols.includes("value_low")) {
   for (const r of rows) upd.run(parseValueLow(r.value), r.id);
 }
 
+// v6→v7: add specimen_id FK to collection
+if (!cols.includes("specimen_id")) {
+  db.exec(`ALTER TABLE appraisals ADD COLUMN specimen_id TEXT NOT NULL DEFAULT ''`);
+}
+
 // Indexes for sort/filter performance
-db.exec(`CREATE INDEX IF NOT EXISTS idx_appraisals_created_at ON appraisals(created_at)`);
-db.exec(`CREATE INDEX IF NOT EXISTS idx_appraisals_grade      ON appraisals(grade)`);
-db.exec(`CREATE INDEX IF NOT EXISTS idx_appraisals_value_low  ON appraisals(value_low)`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_appraisals_created_at  ON appraisals(created_at)`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_appraisals_grade       ON appraisals(grade)`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_appraisals_value_low   ON appraisals(value_low)`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_appraisals_specimen_id ON appraisals(specimen_id)`);
+
+// ─── Specimens collection table ───────────────────────────────────────────────
+db.exec(`
+  CREATE TABLE IF NOT EXISTS specimens (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    specimen_id        TEXT NOT NULL DEFAULT '',
+    mineral            TEXT NOT NULL DEFAULT '',
+    locality           TEXT NOT NULL DEFAULT '',
+    dimensions         TEXT NOT NULL DEFAULT '',
+    weight             TEXT NOT NULL DEFAULT '',
+    acquisition_source TEXT NOT NULL DEFAULT '',
+    acquisition_date   TEXT NOT NULL DEFAULT '',
+    purchase_price     TEXT NOT NULL DEFAULT '',
+    estimated_value    TEXT NOT NULL DEFAULT '',
+    condition          TEXT NOT NULL DEFAULT '',
+    treatment          TEXT NOT NULL DEFAULT '',
+    uv_reaction        TEXT NOT NULL DEFAULT '',
+    notes              TEXT NOT NULL DEFAULT '',
+    created_at         DATETIME DEFAULT CURRENT_TIMESTAMP
+  )
+`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_specimens_created_at ON specimens(created_at)`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_specimens_mineral    ON specimens(mineral)`);
 
 // File storage
 const UPLOADS_DIR = path.join(__dirname, "..", "public", "uploads");
@@ -437,7 +466,7 @@ function extractAppraisalFields(text: string): { grade: string; value: string; l
 
 // POST /api/save — save approved appraisal to DB
 app.post("/api/save", express.json(), (req, res) => {
-  const { filenames, appraisal, comment, tags } = req.body as { filenames: string[]; appraisal: string; comment?: string; tags?: unknown };
+  const { filenames, appraisal, comment, tags, specimen_id } = req.body as { filenames: string[]; appraisal: string; comment?: string; tags?: unknown; specimen_id?: unknown };
 
   if (!filenames?.length || !appraisal) {
     res.status(400).json({ error: "Missing filenames or appraisal" });
@@ -453,7 +482,8 @@ app.post("/api/save", express.json(), (req, res) => {
     }
   }
 
-  const safeComment = typeof comment === "string" ? comment.trim().slice(0, 2000) : "";
+  const safeComment    = typeof comment === "string" ? comment.trim().slice(0, 2000) : "";
+  const safeSpecimenId = typeof specimen_id === "string" ? specimen_id.trim().slice(0, 50) : "";
   const { grade, value, locality } = extractAppraisalFields(appraisal);
   const safeTags = Array.isArray(tags)
     ? (tags as unknown[]).filter((t): t is string => typeof t === "string").map(t => t.trim().slice(0, 50)).filter(Boolean).slice(0, 20)
@@ -461,18 +491,19 @@ app.post("/api/save", express.json(), (req, res) => {
   const valueLow = parseValueLow(value);
 
   const stmt = db.prepare(
-    "INSERT INTO appraisals (image_filenames, user_comment, appraisal_text, grade, value, value_low, locality, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO appraisals (image_filenames, user_comment, appraisal_text, grade, value, value_low, locality, tags, specimen_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
-  const result = stmt.run(JSON.stringify(safeNames), safeComment, appraisal, grade, value, valueLow, locality, JSON.stringify(safeTags));
+  const result = stmt.run(JSON.stringify(safeNames), safeComment, appraisal, grade, value, valueLow, locality, JSON.stringify(safeTags), safeSpecimenId);
 
   res.json({ success: true, id: result.lastInsertRowid });
 });
 
-// GET /api/appraisals — list metadata (no appraisal_text); supports sort + tag filter
+// GET /api/appraisals — list metadata (no appraisal_text); supports sort + tag + specimen_id filter
 app.get("/api/appraisals", (req, res) => {
   try {
-    const sort = typeof req.query.sort === "string" ? req.query.sort : "date-desc";
-    const tag  = typeof req.query.tag  === "string" ? req.query.tag.trim()  : "";
+    const sort       = typeof req.query.sort        === "string" ? req.query.sort : "date-desc";
+    const tag        = typeof req.query.tag         === "string" ? req.query.tag.trim() : "";
+    const specimenId = typeof req.query.specimen_id === "string" ? req.query.specimen_id.trim() : "";
 
     const orderBy: Record<string, string> = {
       "date-desc":  "created_at DESC",
@@ -484,21 +515,20 @@ app.get("/api/appraisals", (req, res) => {
     const order = orderBy[sort] ?? orderBy["date-desc"];
 
     let sql = `SELECT id, image_filenames, user_comment, substr(appraisal_text, 1, 200) AS snippet,
-                      grade, value, locality, tags, created_at
+                      grade, value, locality, tags, specimen_id, created_at
                FROM appraisals`;
     const params: unknown[] = [];
+    const conditions: string[] = [];
 
-    if (tag) {
-      // Search for exact quoted tag inside the JSON array string
-      sql += ` WHERE instr(tags, ?) > 0`;
-      params.push(`"${tag}"`);
-    }
+    if (tag)        conditions.push(`instr(tags, ?) > 0`),        params.push(`"${tag}"`);
+    if (specimenId) conditions.push(`specimen_id = ?`),            params.push(specimenId);
+    if (conditions.length) sql += ` WHERE ${conditions.join(" AND ")}`;
 
     sql += ` ORDER BY ${order}`;
 
     const rows = db.prepare(sql).all(...params) as {
       id: number; image_filenames: string; user_comment: string; snippet: string;
-      grade: string; value: string; locality: string; tags: string; created_at: string;
+      grade: string; value: string; locality: string; tags: string; specimen_id: string; created_at: string;
     }[];
 
     const parsed = rows.map((r) => ({
@@ -519,14 +549,27 @@ app.get("/api/appraisals/:id", (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
   const row = db.prepare(
-    "SELECT id, image_filenames, user_comment, appraisal_text, grade, value, locality, tags, created_at FROM appraisals WHERE id = ?"
-  ).get(id) as { id: number; image_filenames: string; user_comment: string; appraisal_text: string; grade: string; value: string; locality: string; tags: string; created_at: string } | undefined;
+    "SELECT id, image_filenames, user_comment, appraisal_text, grade, value, locality, tags, specimen_id, created_at FROM appraisals WHERE id = ?"
+  ).get(id) as { id: number; image_filenames: string; user_comment: string; appraisal_text: string; grade: string; value: string; locality: string; tags: string; specimen_id: string; created_at: string } | undefined;
   if (!row) { res.status(404).json({ error: "Not found" }); return; }
   res.json({
     ...row,
     image_filenames: JSON.parse(row.image_filenames) as string[],
     tags: JSON.parse(row.tags) as string[],
   });
+});
+
+// PUT /api/appraisals/:id/specimen_id — link/unlink a collection specimen
+app.put("/api/appraisals/:id/specimen_id", express.json(), (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const { specimen_id } = req.body as { specimen_id?: unknown };
+  const safe = typeof specimen_id === "string" ? specimen_id.trim().slice(0, 50) : "";
+  const result = db.prepare("UPDATE appraisals SET specimen_id = ? WHERE id = ?").run(safe, id);
+  if ((result as { changes: number }).changes === 0) {
+    res.status(404).json({ error: "Not found" }); return;
+  }
+  res.json({ success: true, specimen_id: safe });
 });
 
 // PUT /api/appraisals/:id/tags — update tags on a saved appraisal
@@ -558,6 +601,122 @@ app.delete("/api/appraisals/:id", (req, res) => {
     return;
   }
   db.prepare("DELETE FROM appraisals WHERE id = ?").run(id);
+  res.json({ success: true });
+});
+
+// ─── Specimen helpers ─────────────────────────────────────────────────────────
+function sanitizeSpecimen(body: Record<string, unknown>): {
+  specimen_id: string; mineral: string; locality: string; dimensions: string;
+  weight: string; acquisition_source: string; acquisition_date: string;
+  purchase_price: string; estimated_value: string; condition: string;
+  treatment: string; uv_reaction: string; notes: string;
+} {
+  const str = (v: unknown, max = 200): string =>
+    typeof v === "string" ? v.trim().slice(0, max) : "";
+  return {
+    specimen_id:        str(body["specimen_id"], 50),
+    mineral:            str(body["mineral"]),
+    locality:           str(body["locality"]),
+    dimensions:         str(body["dimensions"], 100),
+    weight:             str(body["weight"], 100),
+    acquisition_source: str(body["acquisition_source"]),
+    acquisition_date:   str(body["acquisition_date"], 30),
+    purchase_price:     str(body["purchase_price"], 50),
+    estimated_value:    str(body["estimated_value"], 50),
+    condition:          str(body["condition"], 100),
+    treatment:          str(body["treatment"]),
+    uv_reaction:        str(body["uv_reaction"]),
+    notes:              str(body["notes"], 2000),
+  };
+}
+
+// GET /api/specimens — list (no notes); supports sort + search
+app.get("/api/specimens", (req, res) => {
+  try {
+    const sort = typeof req.query.sort === "string" ? req.query.sort : "date-desc";
+    const q    = typeof req.query.q    === "string" ? req.query.q.trim() : "";
+    const orderMap: Record<string, string> = {
+      "date-desc": "created_at DESC",
+      "date-asc":  "created_at ASC",
+      "mineral":   "mineral ASC",
+      "id-asc":    "specimen_id ASC",
+    };
+    const order = orderMap[sort] ?? orderMap["date-desc"];
+    let sql = `SELECT s.id, s.specimen_id, s.mineral, s.locality, s.dimensions, s.weight,
+                      s.acquisition_source, s.acquisition_date, s.purchase_price,
+                      s.estimated_value, s.condition, s.treatment, s.uv_reaction, s.created_at,
+                      COUNT(a.id) AS appraisal_count
+               FROM specimens s
+               LEFT JOIN appraisals a ON a.specimen_id = s.specimen_id AND s.specimen_id != ''`;
+    const params: unknown[] = [];
+    if (q) {
+      sql += ` WHERE s.mineral LIKE ? OR s.specimen_id LIKE ? OR s.locality LIKE ?`;
+      const like = `%${q}%`;
+      params.push(like, like, like);
+    }
+    sql += ` GROUP BY s.id ORDER BY ${order}`;
+    const rows = db.prepare(sql).all(...params);
+    res.json(rows);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Unknown error";
+    res.status(500).json({ error: msg });
+  }
+});
+
+// POST /api/specimens — create
+app.post("/api/specimens", express.json(), (req, res) => {
+  const s = sanitizeSpecimen(req.body as Record<string, unknown>);
+  try {
+    const result = db.prepare(`
+      INSERT INTO specimens
+        (specimen_id, mineral, locality, dimensions, weight, acquisition_source,
+         acquisition_date, purchase_price, estimated_value, condition, treatment,
+         uv_reaction, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(s.specimen_id, s.mineral, s.locality, s.dimensions, s.weight,
+           s.acquisition_source, s.acquisition_date, s.purchase_price,
+           s.estimated_value, s.condition, s.treatment, s.uv_reaction, s.notes);
+    res.json({ success: true, id: result.lastInsertRowid });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Unknown error";
+    res.status(500).json({ error: msg });
+  }
+});
+
+// GET /api/specimens/:id — full record
+app.get("/api/specimens/:id", (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const row = db.prepare("SELECT * FROM specimens WHERE id = ?").get(id);
+  if (!row) { res.status(404).json({ error: "Not found" }); return; }
+  res.json(row);
+});
+
+// PUT /api/specimens/:id — update
+app.put("/api/specimens/:id", express.json(), (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  const s = sanitizeSpecimen(req.body as Record<string, unknown>);
+  const result = db.prepare(`
+    UPDATE specimens SET
+      specimen_id=?, mineral=?, locality=?, dimensions=?, weight=?,
+      acquisition_source=?, acquisition_date=?, purchase_price=?,
+      estimated_value=?, condition=?, treatment=?, uv_reaction=?, notes=?
+    WHERE id=?
+  `).run(s.specimen_id, s.mineral, s.locality, s.dimensions, s.weight,
+         s.acquisition_source, s.acquisition_date, s.purchase_price,
+         s.estimated_value, s.condition, s.treatment, s.uv_reaction, s.notes, id);
+  if ((result as { changes: number }).changes === 0) {
+    res.status(404).json({ error: "Not found" }); return;
+  }
+  res.json({ success: true });
+});
+
+// DELETE /api/specimens/:id
+app.delete("/api/specimens/:id", (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  db.prepare("DELETE FROM specimens WHERE id = ?").run(id);
   res.json({ success: true });
 });
 

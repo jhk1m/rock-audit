@@ -40,6 +40,12 @@
         </button>
       </li>
       <li>
+        <button class="nav-item" data-view="collection">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+          Collection
+        </button>
+      </li>
+      <li>
         <button class="nav-item" data-view="contact">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
           Contact Us
@@ -147,6 +153,14 @@
           </div>
         </div>
 
+        <div id="result-specimen-row" class="result-specimen-row hidden">
+          <span class="comment-label">Link to specimen</span>
+          <div class="result-specimen-input-row">
+            <input id="result-specimen-id" type="text" list="specimen-id-list" class="tag-input" placeholder="HT-CAL-WEN-007 (optional)" maxlength="50" autocomplete="off" />
+            <datalist id="specimen-id-list"></datalist>
+          </div>
+        </div>
+
         <div id="result-actions" class="result-actions hidden">
           <button id="btn-approve" class="btn-approve">✓ Approve &amp; Save</button>
           <button id="btn-revise" class="btn-ghost">✎ Revise</button>
@@ -183,6 +197,52 @@
       </div>
       <div id="history-list" class="history-list">
         <p class="empty-msg">No saved appraisals yet.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- COLLECTION PANEL -->
+  <div id="view-collection" class="hidden">
+    <div class="collection-container">
+      <div class="collection-header">
+        <h2>Collection</h2>
+        <div class="collection-header-actions">
+          <input id="specimen-search" type="text" class="specimen-search" placeholder="Search mineral, ID, locality…" autocomplete="off" />
+          <button id="btn-add-specimen" class="btn-approve btn-add-specimen">+ Add Specimen</button>
+          <button id="btn-collection-back" class="btn-ghost">← Back</button>
+        </div>
+      </div>
+      <div class="filter-bar">
+        <div class="filter-sort-group">
+          <label for="specimen-sort" class="filter-label">Sort</label>
+          <select id="specimen-sort" class="filter-select">
+            <option value="date-desc">Newest</option>
+            <option value="date-asc">Oldest</option>
+            <option value="mineral">Mineral A–Z</option>
+            <option value="id-asc">Specimen ID</option>
+          </select>
+        </div>
+      </div>
+      <div class="collection-table-wrap">
+        <table class="collection-table">
+          <thead>
+            <tr>
+              <th>Specimen ID</th>
+              <th>Mineral</th>
+              <th>Locality</th>
+              <th>Dimensions</th>
+              <th>Weight</th>
+              <th>Acquired</th>
+              <th>Purchase</th>
+              <th>Est. Value</th>
+              <th>Condition</th>
+              <th>Appraisals</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="specimen-tbody"></tbody>
+        </table>
+        <p id="specimen-empty" class="empty-msg hidden">No specimens yet. Add your first.</p>
       </div>
     </div>
   </div>
@@ -233,7 +293,85 @@
             </div>
             <div id="modal-tag-suggestions" class="tag-suggestions"></div>
           </div>
+          <div class="modal-specimen-section">
+            <span class="comment-label">Specimen ID</span>
+            <div class="tag-input-row">
+              <input id="modal-specimen-id" type="text" list="specimen-id-list" class="tag-input" placeholder="HT-CAL-WEN-007 (optional)" maxlength="50" autocomplete="off" />
+              <button id="modal-specimen-save" class="btn-ghost btn-sm">Link</button>
+            </div>
+          </div>
           <div id="modal-appraisal" class="appraisal-output"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SPECIMEN FORM MODAL -->
+  <div id="specimen-modal-overlay" class="modal-overlay hidden">
+    <div class="modal specimen-modal">
+      <div class="modal-header">
+        <h3 id="specimen-modal-title">Add Specimen</h3>
+        <button id="specimen-modal-close" class="btn-icon">✕</button>
+      </div>
+      <div class="specimen-modal-body">
+        <div class="specimen-form-grid">
+          <div class="specimen-form-group">
+            <label for="sf-specimen-id">Specimen ID</label>
+            <input id="sf-specimen-id" type="text" placeholder="HT-CAL-WEN-007" maxlength="50" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group">
+            <label for="sf-mineral">Mineral</label>
+            <input id="sf-mineral" type="text" placeholder="Calcite" maxlength="200" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group specimen-form-group--wide">
+            <label for="sf-locality">Locality</label>
+            <input id="sf-locality" type="text" placeholder="Wenshan Mine, Yunnan China" maxlength="200" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group">
+            <label for="sf-dimensions">Dimensions</label>
+            <input id="sf-dimensions" type="text" placeholder="7.3 x 5.1 x 4.2 cm" maxlength="100" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group">
+            <label for="sf-weight">Weight</label>
+            <input id="sf-weight" type="text" placeholder="312 g" maxlength="100" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group">
+            <label for="sf-acquisition-source">Acquisition Source</label>
+            <input id="sf-acquisition-source" type="text" placeholder="TikTok mineral auction" maxlength="200" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group">
+            <label for="sf-acquisition-date">Acquisition Date</label>
+            <input id="sf-acquisition-date" type="text" placeholder="2026-02-11" maxlength="30" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group">
+            <label for="sf-purchase-price">Purchase Price</label>
+            <input id="sf-purchase-price" type="text" placeholder="$120" maxlength="50" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group">
+            <label for="sf-estimated-value">Estimated Value</label>
+            <input id="sf-estimated-value" type="text" placeholder="$250" maxlength="50" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group">
+            <label for="sf-condition">Condition</label>
+            <input id="sf-condition" type="text" placeholder="Excellent" maxlength="100" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group">
+            <label for="sf-treatment">Treatment</label>
+            <input id="sf-treatment" type="text" placeholder="none / stabilized with B-72" maxlength="200" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group">
+            <label for="sf-uv-reaction">UV Reaction</label>
+            <input id="sf-uv-reaction" type="text" placeholder="none / fluorescent" maxlength="200" autocomplete="off" />
+          </div>
+          <div class="specimen-form-group specimen-form-group--wide">
+            <label for="sf-notes">Notes</label>
+            <textarea id="sf-notes" placeholder="Wine-cup calcite cluster…" maxlength="2000" rows="3"></textarea>
+          </div>
+        </div>
+        <div class="specimen-form-actions">
+          <button id="specimen-save" class="btn-approve">Save</button>
+          <button id="specimen-cancel" class="btn-ghost">Cancel</button>
+          <button id="specimen-delete" class="btn-reject hidden">Delete</button>
         </div>
       </div>
     </div>

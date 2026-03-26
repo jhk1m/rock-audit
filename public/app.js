@@ -16,10 +16,11 @@ const TAG_SUGGESTIONS = ["Skarn", "Pegmatite", "Hydrothermal", "Placer", "Carbon
 const GRADE_ORDER = { "Collector": 4, "High": 3, "Medium": 2, "Low": 1, "": 0 };
 
 // ---- DOM refs ----
-const viewUpload    = document.getElementById("view-upload");
-const viewResult    = document.getElementById("view-result");
-const viewHistory   = document.getElementById("view-history");
-const viewContact   = document.getElementById("view-contact");
+const viewUpload     = document.getElementById("view-upload");
+const viewResult     = document.getElementById("view-result");
+const viewHistory    = document.getElementById("view-history");
+const viewContact    = document.getElementById("view-contact");
+const viewCollection = document.getElementById("view-collection");
 const sidebar       = document.getElementById("sidebar");
 const sidebarOverlay = document.getElementById("sidebar-overlay");
 const btnHamburger  = document.getElementById("btn-hamburger");
@@ -64,9 +65,14 @@ const modalTagChips  = document.getElementById("modal-tag-chips");
 const modalTagInput  = document.getElementById("modal-tag-input");
 const modalTagAdd    = document.getElementById("modal-tag-add");
 const modalTagSuggs  = document.getElementById("modal-tag-suggestions");
-const postSaveActions = document.getElementById("post-save-actions");
+const postSaveActions    = document.getElementById("post-save-actions");
 const btnAppraiseAnother = document.getElementById("btn-appraise-another");
 const btnViewDatabase    = document.getElementById("btn-view-database");
+const resultSpecimenRow  = document.getElementById("result-specimen-row");
+const resultSpecimenId   = document.getElementById("result-specimen-id");
+const specimenIdList     = document.getElementById("specimen-id-list");
+const modalSpecimenId    = document.getElementById("modal-specimen-id");
+const modalSpecimenSave  = document.getElementById("modal-specimen-save");
 const uploadError   = document.getElementById("upload-error");
 const uploadErrorMsg = document.getElementById("upload-error-msg");
 const serverDot     = document.getElementById("server-status");
@@ -142,6 +148,7 @@ function showView(view) {
   viewResult.classList.add("hidden");
   viewHistory.classList.add("hidden");
   viewContact.classList.add("hidden");
+  viewCollection.classList.add("hidden");
   view.classList.remove("hidden");
 }
 
@@ -160,9 +167,14 @@ document.querySelectorAll(".nav-item").forEach(btn => {
       setActiveNav(view);
     } else if (view === "library") {
       activeTagFilter = null;
+      activeSpecimenFilter = null;
       loadHistory();
       showView(viewHistory);
       setActiveNav("library");
+    } else if (view === "collection") {
+      loadSpecimens();
+      showView(viewCollection);
+      setActiveNav("collection");
     } else if (view === "contact") {
       showView(viewContact);
       setActiveNav("contact");
@@ -392,7 +404,9 @@ async function runAppraisal() {
     // Streaming finished successfully
     streamBadge.textContent = "✓ Complete";
     streamBadge.classList.add("done");
+    resultSpecimenRow.classList.remove("hidden");
     resultActions.classList.remove("hidden");
+    populateSpecimenDatalist();
     setAppraiseBtnIdle();
 
   } catch (err) {
@@ -516,7 +530,7 @@ btnApprove.addEventListener("click", async () => {
     const res = await fetch("/api/save", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filenames: currentFilenames, appraisal: currentAppraisal, comment: currentComment }),
+      body: JSON.stringify({ filenames: currentFilenames, appraisal: currentAppraisal, comment: currentComment, specimen_id: resultSpecimenId.value.trim() }),
       signal: AbortSignal.timeout(10_000),
     });
     const data = await res.json();
@@ -558,6 +572,8 @@ function resetToUpload() {
   btnAppraise.disabled = true;
   postSaveActions.classList.add("hidden");
   saveStatus.classList.add("hidden");
+  resultSpecimenRow.classList.add("hidden");
+  resultSpecimenId.value = "";
   setUploadError(null);
   showView(viewUpload);
 }
@@ -566,7 +582,7 @@ btnReject.addEventListener("click", resetToUpload);
 btnNew.addEventListener("click", resetToUpload);
 btnErrorNew.addEventListener("click", resetToUpload);
 btnAppraiseAnother.addEventListener("click", resetToUpload);
-btnViewDatabase.addEventListener("click", () => { activeTagFilter = null; loadHistory(); showView(viewHistory); setActiveNav("library"); });
+btnViewDatabase.addEventListener("click", () => { activeTagFilter = null; activeSpecimenFilter = null; loadHistory(); showView(viewHistory); setActiveNav("library"); });
 
 // ---- History ----
 function historySkeletons() {
@@ -592,7 +608,8 @@ async function loadHistory() {
   historyPage = 0;
   try {
     const params = new URLSearchParams({ sort: historySort.value });
-    if (activeTagFilter) params.set("tag", activeTagFilter);
+    if (activeTagFilter)      params.set("tag",         activeTagFilter);
+    if (activeSpecimenFilter) params.set("specimen_id", activeSpecimenFilter);
     const res = await fetch(`/api/appraisals?${params}`, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`Server returned ${res.status}`);
     historyItems = await res.json();
@@ -844,6 +861,8 @@ async function openModal(item) {
   renderModalTagChips();
   renderModalTagSuggestions();
   modalTagInput.value = "";
+  modalSpecimenId.value = item.specimen_id || "";
+  populateSpecimenDatalist();
   modalAppraisal.textContent = "Loading…";
   modalOverlay.classList.remove("hidden");
 
@@ -867,4 +886,223 @@ modalTagInput.addEventListener("keydown", (e) => {
 
 modalClose.addEventListener("click", () => modalOverlay.classList.add("hidden"));
 modalOverlay.addEventListener("click", e => { if (e.target === modalOverlay) modalOverlay.classList.add("hidden"); });
-document.addEventListener("keydown", e => { if (e.key === "Escape") modalOverlay.classList.add("hidden"); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    modalOverlay.classList.add("hidden");
+    specimenModalOverlay.classList.add("hidden");
+  }
+});
+
+// ---- Specimen datalist (shared by result view + modal) ----
+async function populateSpecimenDatalist() {
+  if (specimenIdList.children.length) return; // already populated
+  try {
+    const res = await fetch("/api/specimens?sort=id-asc", { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return;
+    const items = await res.json();
+    for (const s of items) {
+      if (!s.specimen_id) continue;
+      const opt = document.createElement("option");
+      opt.value = s.specimen_id;
+      opt.label = s.mineral ? `${s.specimen_id} — ${s.mineral}` : s.specimen_id;
+      specimenIdList.appendChild(opt);
+    }
+  } catch { /* non-critical */ }
+}
+
+// Save specimen_id from history modal
+async function saveModalSpecimenId() {
+  if (!currentModalItem) return;
+  const val = modalSpecimenId.value.trim().slice(0, 50);
+  try {
+    const res = await fetch(`/api/appraisals/${currentModalItem.id}/specimen_id`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ specimen_id: val }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error();
+    currentModalItem.specimen_id = val;
+    const idx = historyItems.findIndex(i => i.id === currentModalItem.id);
+    if (idx !== -1) historyItems[idx].specimen_id = val;
+    showToast(val ? `Linked to ${val}` : "Specimen link cleared.", "success");
+    // Invalidate datalist so it refreshes next time
+    specimenIdList.innerHTML = "";
+  } catch {
+    showToast("Failed to save specimen link.", "error");
+  }
+}
+
+modalSpecimenSave.addEventListener("click", saveModalSpecimenId);
+modalSpecimenId.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); saveModalSpecimenId(); } });
+
+// ---- Collection ----
+let specimensData = [];
+let editingSpecimenId = null;
+let activeSpecimenFilter = null;
+
+const specimenTbody          = document.getElementById("specimen-tbody");
+const specimenEmpty          = document.getElementById("specimen-empty");
+const specimenSearch         = document.getElementById("specimen-search");
+const specimenSort           = document.getElementById("specimen-sort");
+const btnAddSpecimen         = document.getElementById("btn-add-specimen");
+const btnCollectionBack      = document.getElementById("btn-collection-back");
+const specimenModalOverlay   = document.getElementById("specimen-modal-overlay");
+const specimenModalTitle     = document.getElementById("specimen-modal-title");
+const specimenModalClose     = document.getElementById("specimen-modal-close");
+const specimenSaveBtn        = document.getElementById("specimen-save");
+const specimenCancelBtn      = document.getElementById("specimen-cancel");
+const specimenDeleteBtn      = document.getElementById("specimen-delete");
+
+const sFields = {
+  specimen_id:        document.getElementById("sf-specimen-id"),
+  mineral:            document.getElementById("sf-mineral"),
+  locality:           document.getElementById("sf-locality"),
+  dimensions:         document.getElementById("sf-dimensions"),
+  weight:             document.getElementById("sf-weight"),
+  acquisition_source: document.getElementById("sf-acquisition-source"),
+  acquisition_date:   document.getElementById("sf-acquisition-date"),
+  purchase_price:     document.getElementById("sf-purchase-price"),
+  estimated_value:    document.getElementById("sf-estimated-value"),
+  condition:          document.getElementById("sf-condition"),
+  treatment:          document.getElementById("sf-treatment"),
+  uv_reaction:        document.getElementById("sf-uv-reaction"),
+  notes:              document.getElementById("sf-notes"),
+};
+
+async function loadSpecimens() {
+  const params = new URLSearchParams({ sort: specimenSort.value });
+  const q = specimenSearch.value.trim();
+  if (q) params.set("q", q);
+  try {
+    const res = await fetch(`/api/specimens?${params}`, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error();
+    specimensData = await res.json();
+    renderSpecimens();
+  } catch {
+    showToast("Failed to load collection.", "error");
+  }
+}
+
+function renderSpecimens() {
+  specimenTbody.innerHTML = "";
+  if (!specimensData.length) {
+    specimenEmpty.classList.remove("hidden");
+    return;
+  }
+  specimenEmpty.classList.add("hidden");
+  for (const s of specimensData) {
+    const tr = document.createElement("tr");
+    tr.className = "specimen-row";
+    const cellValues = [
+      s.specimen_id, s.mineral, s.locality, s.dimensions, s.weight,
+      s.acquisition_date, s.purchase_price, s.estimated_value, s.condition,
+    ];
+    for (const val of cellValues) {
+      const td = document.createElement("td");
+      td.textContent = val || "—";
+      tr.appendChild(td);
+    }
+
+    // Appraisal count
+    const tdCount = document.createElement("td");
+    if (s.appraisal_count > 0 && s.specimen_id) {
+      const badge = document.createElement("button");
+      badge.className = "appraisal-count-badge";
+      badge.textContent = s.appraisal_count;
+      badge.title = `View ${s.appraisal_count} appraisal${s.appraisal_count !== 1 ? "s" : ""}`;
+      badge.addEventListener("click", (e) => {
+        e.stopPropagation();
+        activeSpecimenFilter = s.specimen_id;
+        activeTagFilter = null;
+        loadHistory();
+        showView(viewHistory);
+        setActiveNav("library");
+      });
+      tdCount.appendChild(badge);
+    } else {
+      tdCount.textContent = "—";
+    }
+    tr.appendChild(tdCount);
+
+    const tdBtn = document.createElement("td");
+    const editBtn = document.createElement("button");
+    editBtn.className = "btn-ghost btn-sm";
+    editBtn.textContent = "Edit";
+    editBtn.addEventListener("click", (e) => { e.stopPropagation(); openSpecimenModal(s); });
+    tdBtn.appendChild(editBtn);
+    tr.appendChild(tdBtn);
+    tr.addEventListener("click", () => openSpecimenModal(s));
+    specimenTbody.appendChild(tr);
+  }
+}
+
+function openSpecimenModal(specimen = null) {
+  editingSpecimenId = specimen ? specimen.id : null;
+  specimenModalTitle.textContent = specimen ? "Edit Specimen" : "Add Specimen";
+  specimenDeleteBtn.classList.toggle("hidden", !specimen);
+  for (const [key, el] of Object.entries(sFields)) {
+    if (el) el.value = specimen ? (specimen[key] ?? "") : "";
+  }
+  specimenModalOverlay.classList.remove("hidden");
+  sFields.mineral.focus();
+}
+
+function closeSpecimenModal() {
+  specimenModalOverlay.classList.add("hidden");
+  editingSpecimenId = null;
+}
+
+async function saveSpecimen() {
+  const body = {};
+  for (const [key, el] of Object.entries(sFields)) {
+    body[key] = el ? el.value : "";
+  }
+  const url    = editingSpecimenId ? `/api/specimens/${editingSpecimenId}` : "/api/specimens";
+  const method = editingSpecimenId ? "PUT" : "POST";
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error();
+    closeSpecimenModal();
+    loadSpecimens();
+    showToast(editingSpecimenId ? "Specimen updated." : "Specimen added.", "success");
+  } catch {
+    showToast("Failed to save specimen.", "error");
+  }
+}
+
+async function deleteSpecimen() {
+  if (!editingSpecimenId) return;
+  if (!confirm("Delete this specimen from the collection?")) return;
+  try {
+    const res = await fetch(`/api/specimens/${editingSpecimenId}`, {
+      method: "DELETE",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error();
+    closeSpecimenModal();
+    loadSpecimens();
+    showToast("Specimen deleted.", "info");
+  } catch {
+    showToast("Failed to delete specimen.", "error");
+  }
+}
+
+specimenSort.addEventListener("change", loadSpecimens);
+let specimenSearchTimer = null;
+specimenSearch.addEventListener("input", () => {
+  clearTimeout(specimenSearchTimer);
+  specimenSearchTimer = setTimeout(loadSpecimens, 300);
+});
+btnAddSpecimen.addEventListener("click", () => openSpecimenModal());
+btnCollectionBack.addEventListener("click", () => { resetToUpload(); setActiveNav("home"); });
+specimenModalClose.addEventListener("click", closeSpecimenModal);
+specimenCancelBtn.addEventListener("click", closeSpecimenModal);
+specimenSaveBtn.addEventListener("click", saveSpecimen);
+specimenDeleteBtn.addEventListener("click", deleteSpecimen);
+specimenModalOverlay.addEventListener("click", e => { if (e.target === specimenModalOverlay) closeSpecimenModal(); });
